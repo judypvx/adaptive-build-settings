@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+	<title>Adaptive Build</title>
+</head>
+<body>
+<p>Keeps the on/off settings of a game mod in this browser. Nothing is sent anywhere.</p>
+<script>
+	// The mod opens this page unseen. It reads the title ("AB:101", one digit per switch, or "AB:" when nothing is kept)
+	// and stores new values by changing the part of the address after "#", which never leaves the computer.
+	const KEY = "adaptive_build_settings", valid = value => /^[01]{1,20}$/.test(value || "");
+	function show() {
+		let kept = "";
+		try { kept = localStorage.getItem(KEY); } catch (error) { document.title = "AB_OFF"; return; }
+		document.title = "AB:" + (valid(kept) ? kept : "");
+	}
+	addEventListener("hashchange", () => {
+		const value = location.hash.slice(1);
+		if (valid(value)) try { localStorage.setItem(KEY, value); } catch (error) { /* show() reports it */ }
+		show();
+	});
+	show();
+</script>
+</body>
+</html>
