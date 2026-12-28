@@ -1,0 +1,27 @@
+name: Fresh builds
+on:
+  schedule:
+    - cron: "20 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency: builds
+jobs:
+  builds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the builds
+        run: python3 tools/live.py fetch --context tools/context.json --out builds
+      - name: Publish them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add builds
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Builds of $(date -u +%F)"
+          git push
+          # A push made by a workflow does not rebuild GitHub Pages by itself.
+          gh api -X POST "repos/${{ github.repository }}/pages/builds"

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'">
+	<title>Itemize Me</title>
+</head>
+<body>
+<p>Gives a game mod the newest list of players' builds and keeps in this browser which build was chosen for each hero. Nothing is sent anywhere.</p>
+<script>
+	// The mod opens this page unseen and asks through the part of the address after "#", which never leaves the computer:
+	//   #t=7&ask=kept                               the kept choices, "19=b369681,7=sgun-12-34"
+	//   #t=7&ask=keep&hero=19&build=b369681         keeps one
+	//   #t=7&ask=list&hero=19&part=0&size=3500      the builds of a hero, without their notes
+	//   #t=7&ask=notes&hero=19&build=369681&part=0&size=3500    the author's notes of one build
+	// The answer is the title: "IM:<t>:<part>/<parts>:<text>|", or "IM:<t>:!" when there is none. The "|" tells that nothing was cut off.
+	const KEY = "itemize_me_builds", files = {};
+	function kept() {
+		try {
+			const all = JSON.parse(localStorage.getItem(KEY) || "{}");
+			return Object.fromEntries(Object.entries(all).filter(([hero, build]) => /^\d{1,4}$/.test(hero) && /^[\w-]{1,60}$/.test(build)));
+		} catch (error) { return {}; }
+	}
+	function file(hero) {
+		if (!/^\d{1,4}$/.test(hero)) throw new Error("no such hero");
+		if (!files[hero]) {
+			files[hero] = fetch("builds/" + hero + ".json").then(answer => { if (!answer.ok) throw new Error(answer.status); return answer.json(); });
+			files[hero].catch(() => { delete files[hero]; });
+		}
+		return files[hero];
+	}
+	// Everything outside plain ASCII is written as \uXXXX, so the title keeps it as it is.
+	const plain = value => JSON.stringify(value).replace(/[^\x20-\x7e]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")).replace(/ {2,}/g, " ");
+	async function answer(q) {
+		const ask = q.get("ask"), hero = q.get("hero") || "";
+		if (ask === "kept") return Object.entries(kept()).map(pair => pair.join("=")).join(",");
+		if (ask === "keep") {
+			localStorage.setItem(KEY, JSON.stringify(Object.assign(kept(), { [hero]: q.get("build") })));
+			return "ok";
+		}
+		const found = await file(hero);
+		if (ask === "list") return plain(Object.assign({}, found, { b: found.b.map(({ say, ...build }) => build) }));
+		const build = found.b.find(b => String(b.by[3]) === q.get("build"));
+		return plain({ i: found.i, say: build ? build.say : {} });
+	}
+	async function run() {
+		const q = new URLSearchParams(location.hash.slice(1)), t = q.get("t");
+		if (!/^\d{1,6}$/.test(t || "")) return;
+		let title = "IM:" + t + ":!";
+		try {
+			const text = await answer(q), size = Math.max(200, Math.min(4000, Number(q.get("size")) || 3500)), part = Number(q.get("part")) || 0;
+			title = "IM:" + t + ":" + part + "/" + Math.max(1, Math.ceil(text.length / size)) + ":" + text.slice(part * size, (part + 1) * size) + "|";
+		} catch (error) { /* the "!" says it */ }
+		document.title = title;
+	}
+	addEventListener("hashchange", run);
+	run();
+</script>
+</body>
+</html>
