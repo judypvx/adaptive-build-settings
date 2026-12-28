@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="robots" content="noindex">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src https://api.deadlock-api.com">
+	<title>Party Marks</title>
+</head>
+<body>
+<p>Guesses for a game mod who in a match is in a party with whom. It asks deadlock-api.com for the public Steam friends and matches of these players and keeps nothing.</p>
+<script>
+	// The mod opens this page unseen: #t=7&a=<accounts of one team>&b=<accounts of the other>.
+	// The answer is the title: "PM:7:1,2,3;4,5|" (parties, never across teams), or "PM:7:!" when nothing could be found out.
+	const API = "https://api.deadlock-api.com/v1/players/", LAST = 20, TIME = 20000;
+	async function get(path) {
+		const stop = new AbortController(), timer = setTimeout(() => stop.abort(), TIME);
+		try {
+			const answer = await fetch(API + path, { signal: stop.signal });
+			if (!answer.ok) throw new Error(answer.status);
+			return await answer.json();
+		} finally { clearTimeout(timer); }
+	}
+	function accounts(text) {
+		const list = (text || "").split(",").filter(Boolean);
+		if (list.length > 6 || !list.every(a => /^[1-9]\d{0,9}$/.test(a))) throw new Error("bad accounts");
+		return list;
+	}
+	// Two of one team are taken for a party when they are Steam friends, or when at least two of the last 20 games
+	// of both were on one team, and more than against each other.
+	function together(a, b, friends, games) {
+		if (friends[a] && friends[a].has(b) || friends[b] && friends[b].has(a)) return true;
+		if (!games[a] || !games[b]) return false;
+		let same = 0, against = 0;
+		for (const [id, team] of games[a]) if (games[b].has(id)) { if (games[b].get(id) === team) same += 1; else against += 1; }
+		return same >= 2 && same > against;
+	}
+	function parties(teams, friends, games) {
+		return teams.flatMap(team => {
+			const left = new Set(team), out = [];
+			for (const first of team) {
+				if (!left.delete(first)) continue;
+				const group = [first];
+				for (const a of group) for (const b of [...left]) if (together(a, b, friends, games)) { group.push(b); left.delete(b); }
+				if (group.length > 1) out.push(group);
+			}
+			return out;
+		});
+	}
+	async function guess(teams) {
+		const all = teams.flat(), friends = {}, games = {};
+		if (new Set(all).size !== all.length || all.length < 2) throw new Error("bad accounts");
+		const got = await Promise.allSettled([
+			get("steam?account_ids=" + all.join(",")).then(list => list.forEach(p => {
+				friends[p.account_id] = new Set((p.friends || []).map(f => String(f && typeof f === "object" ? f.account_id : f)));
+			})),
+			...all.map(a => get(a + "/match-history").then(list => {
+				const last = list.sort((x, y) => y.match_id - x.match_id).slice(0, LAST);
+				games[a] = new Map(last.map(m => [m.match_id, m.player_team]));
+			})),
+		]);
+		// Half an answer would look like a finding, so with most of it missing the mod is told to ask again.
+		if (got.filter(g => g.status === "rejected").length > 3) throw new Error("no data");
+		return parties(teams, friends, games);
+	}
+	async function run() {
+		const q = new URLSearchParams(location.hash.slice(1)), t = q.get("t");
+		if (!/^\d{1,6}$/.test(t || "")) return;
+		let title = "PM:" + t + ":!";
+		try { title = "PM:" + t + ":" + (await guess([accounts(q.get("a")), accounts(q.get("b"))])).map(g => g.join(",")).join(";") + "|"; } catch (error) { /* the "!" says it */ }
+		document.title = title;
+	}
+	addEventListener("hashchange", run);
+	run();
+</script>
+</body>
+</html>
