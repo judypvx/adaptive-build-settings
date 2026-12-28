@@ -2,6 +2,7 @@
 import math
 import re
 
+NOTED = 20      # builds per hero whose notes are packed into the mod
 NOTE = 220      # longest author's note kept, in characters
 
 
