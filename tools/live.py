@@ -9,7 +9,7 @@ import datetime
 import json
 from pathlib import Path
 
-from authors import author_build, role_of
+from authors import NOTED, author_build, role_of
 from builds import download
 from collect import get
 
@@ -67,7 +67,8 @@ def main():
     if args.data:
         data = json.loads(args.data.read_text("utf-8"))
         for key, builds in heroes.items():
-            data["heroes"][key]["b"] = builds
+            # The mod's file carries the notes of the most played builds only; it asks the page for the others.
+            data["heroes"][key]["b"] = [b if k < NOTED else {x: y for x, y in b.items() if x != "say"} for k, b in enumerate(builds)]
         args.data.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), "utf-8")
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
