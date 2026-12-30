@@ -7,11 +7,13 @@
 	<title>Party Marks</title>
 </head>
 <body>
-<p>Guesses for a game mod who in a match is in a party with whom. It asks deadlock-api.com for the public Steam friends and matches of these players and keeps nothing.</p>
+<p>Guesses for a game mod who in a match is in a party with whom, and tells how many games these players have. It asks deadlock-api.com for the public Steam friends and matches of these players and keeps nothing.</p>
 <script>
 	// The mod opens this page unseen: #t=7&a=<accounts of one team>&b=<accounts of the other>.
 	// The answer is the title: "PM:7:1,2,3;4,5|" (parties, never across teams), or "PM:7:!" when nothing could be found out.
-	const API = "https://api.deadlock-api.com/v1/players/", LAST = 20, TIME = 20000;
+	// With &numbers=0 (then 1, 2, 3) it tells three players at a time how many games they have, in all and by hero:
+	// "PN:7:<account>.402.089l3x;...|". Each hero takes six characters: id, games and wins, two characters each in base 36.
+	const API = "https://api.deadlock-api.com/v1/players/", LAST = 20, TIME = 20000, AT_ONCE = 3;
 	async function get(path) {
 		const stop = new AbortController(), timer = setTimeout(() => stop.abort(), TIME);
 		try {
@@ -46,27 +48,53 @@
 			return out;
 		});
 	}
+	// A player's games in all, then hero by hero.
+	function numbers(list) {
+		const heroes = new Map(), two = n => Math.min(n, 1295).toString(36).padStart(2, "0");
+		for (const m of list) {
+			const own = heroes.get(m.hero_id) || [0, 0];
+			heroes.set(m.hero_id, [own[0] + 1, own[1] + (m.match_result === m.player_team)]);
+		}
+		return list.length + "." + [...heroes].map(([id, [n, won]]) => two(id) + two(n) + two(won)).join("");
+	}
+	// The mod asks for the parties and then for the numbers of the same players: they are looked up once.
+	let known = { key: "", looked: null };
+	function look(teams) {
+		const key = teams.map(t => t.join()).join("/");
+		if (known.key !== key) {
+			const looked = guess(teams);
+			known = { key, looked };
+			looked.catch(() => { if (known.looked === looked) known = { key: "", looked: null }; });
+		}
+		return known.looked;
+	}
 	async function guess(teams) {
-		const all = teams.flat(), friends = {}, games = {};
+		const all = teams.flat(), friends = {}, games = {}, count = {};
 		if (new Set(all).size !== all.length || all.length < 2) throw new Error("bad accounts");
 		const got = await Promise.allSettled([
 			get("steam?account_ids=" + all.join(",")).then(list => list.forEach(p => {
 				friends[p.account_id] = new Set((p.friends || []).map(f => String(f && typeof f === "object" ? f.account_id : f)));
 			})),
 			...all.map(a => get(a + "/match-history").then(list => {
+				count[a] = numbers(list);
 				const last = list.sort((x, y) => y.match_id - x.match_id).slice(0, LAST);
 				games[a] = new Map(last.map(m => [m.match_id, m.player_team]));
 			})),
 		]);
 		// Half an answer would look like a finding, so with most of it missing the mod is told to ask again.
 		if (got.filter(g => g.status === "rejected").length > 3) throw new Error("no data");
-		return parties(teams, friends, games);
+		return { parties: parties(teams, friends, games), count };
 	}
 	async function run() {
 		const q = new URLSearchParams(location.hash.slice(1)), t = q.get("t");
 		if (!/^\d{1,6}$/.test(t || "")) return;
-		let title = "PM:" + t + ":!";
-		try { title = "PM:" + t + ":" + (await guess([accounts(q.get("a")), accounts(q.get("b"))])).map(g => g.join(",")).join(";") + "|"; } catch (error) { /* the "!" says it */ }
+		const part = q.get("numbers"), head = (part === null ? "PM:" : "PN:") + t + ":";
+		let title = head + "!";
+		try {
+			const teams = [accounts(q.get("a")), accounts(q.get("b"))], found = await look(teams);
+			title = head + (part === null ? found.parties.map(g => g.join(","))
+				: teams.flat().slice(part * AT_ONCE, (Number(part) + 1) * AT_ONCE).filter(a => found.count[a]).map(a => a + "." + found.count[a])).join(";") + "|";
+		} catch (error) { /* the "!" says it */ }
 		document.title = title;
 	}
 	addEventListener("hashchange", run);
